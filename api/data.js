@@ -1,6 +1,6 @@
 import {createSign,createHash,randomUUID,timingSafeEqual} from 'node:crypto';
 const cols=['Mes','Vencimento','Responsavel','Ambito','Tipo','Categoria','Descricao','Natureza','Forma','Cartao','Valor','Status','Observacoes','ID'];
-const cats={Despesa:['Moradia','Água','Energia','Internet','Mercantil','Pets - ração','Pets - areia','Pets - sachês','Pets - outros','Academia','Higiene e limpeza','Saúde','Transporte','Lazer','Compras pessoais','Cartão - juros e tarifas','Outras despesas'],Receita:['Salário','Renda extra','Outras receitas'],Investimento:['Investimento']};
+const cats={Despesa:['Moradia','Água','Energia','Internet','Mercantil','Pets - ração','Pets - areia','Pets - sachês','Pets - outros','Academia','Higiene e limpeza','Saúde','Transporte','Lazer','Compras pessoais','Cartão - juros e tarifas','Outras despesas'],Receita:['Salário CLT','Recebimento PJ','Salário','Renda extra','Outras receitas'],Investimento:['Investimento']};
 const err=(m,status=400)=>Object.assign(new Error(m),{status});
 const hash=s=>createHash('sha256').update(s).digest();
 const auth=req=>{const secret=process.env.ACCESS_TOKEN;if(!secret||secret.length<32)throw err('Acesso ainda não configurado.',503);const got=String(req.headers.authorization||'');if(!timingSafeEqual(hash(got),hash('Bearer '+secret)))throw err('Abra o link privado compartilhado pelo Denis.',401);};
