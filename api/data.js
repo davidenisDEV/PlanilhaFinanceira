@@ -1,3 +1,4 @@
+import { parts } from "../public/logic.js";
 import {
   createSign,
   createHash,
@@ -20,6 +21,8 @@ const cols = [
   "Observacoes",
   "ID",
   "PagamentoFatura",
+  "Pet",
+  "Cofrinho",
 ];
 const cats = {
   Despesa: [
@@ -149,7 +152,7 @@ async function rows() {
   const v =
     (
       await google(
-        range("Lancamentos!A1:O5001") + "?valueRenderOption=UNFORMATTED_VALUE",
+        range("Lancamentos!A1:Q5001") + "?valueRenderOption=UNFORMATTED_VALUE",
       )
     ).values || [];
   if (cols.some((c, i) => v[0]?.[i] !== c))
@@ -206,6 +209,13 @@ function validate(d) {
       : "";
   if (x.PagamentoFatura && !/^\d{4}-(0[1-9]|1[0-2])$/.test(x.PagamentoFatura))
     throw err("Mês de pagamento inválido.");
+  x.Pet =
+    x.Tipo === "Despesa" && x.Categoria.startsWith("Pets -")
+      ? String(d.Pet || "")
+      : "";
+  x.Cofrinho = x.Tipo === "Investimento" ? String(d.Cofrinho || "").trim() : "";
+  if (!["", "Ice", "Marley", "Ambos"].includes(x.Pet) || x.Cofrinho.length > 60)
+    throw err("Revise pet e cofrinho.");
   return x;
 }
 async function mutate(method, d) {
@@ -219,30 +229,38 @@ async function mutate(method, d) {
       )
     )
       throw err("ID inválido.");
-    const row = cols.map((k) => (k === "ID" ? id : x[k]));
-    const existing = rr.filter((r) => r[13] === id);
-    if (existing.length) {
-      if (existing.length === 1 && version(existing[0]) === version(row))
-        return;
-      throw err("ID já utilizado.", 409);
+    let batch;
+    try {
+      batch = parts({ ...d, ID: id, Valor: x.Valor });
+    } catch (e) {
+      throw err(e.message);
     }
-    if (rr.length >= 5000)
+    const pending = [];
+    for (const item of batch) {
+      const validated = validate(item);
+      const row = cols.map((k) => (k === "ID" ? item.ID : validated[k]));
+      const existing = rr.filter((r) => r[13] === item.ID);
+      if (existing.length) {
+        if (existing.length === 1 && version(existing[0]) === version(row))
+          continue;
+        throw err("Lançamento já alterado. Atualize a página.", 409);
+      }
+      pending.push({
+        values: row.map((v) => ({
+          userEnteredValue:
+            typeof v === "number" ? { numberValue: v } : { stringValue: v },
+        })),
+      });
+    }
+    if (!pending.length) return;
+    if (rr.length + pending.length > 5000)
       throw err("Capacidade de 5.000 linhas atingida.", 409);
     await google(":batchUpdate", "POST", {
       requests: [
         {
           appendCells: {
             sheetId: 0,
-            rows: [
-              {
-                values: row.map((v) => ({
-                  userEnteredValue:
-                    typeof v === "number"
-                      ? { numberValue: v }
-                      : { stringValue: v },
-                })),
-              },
-            ],
+            rows: pending,
             fields: "userEnteredValue",
           },
         },
@@ -256,7 +274,7 @@ async function mutate(method, d) {
   if (matches.length !== 1 || version(matches[0].r) !== d.version)
     throw err("O lançamento mudou. Atualize antes de tentar novamente.", 409);
   const { r, i } = matches[0],
-    target = range("Lancamentos!A" + (i + 2) + ":O" + (i + 2));
+    target = range("Lancamentos!A" + (i + 2) + ":Q" + (i + 2));
   if (method === "DELETE") {
     await google(target + ":clear", "POST", {});
     return;
@@ -281,20 +299,25 @@ export default async function handler(req, res) {
               range("Metas!A2:B100") + "?valueRenderOption=UNFORMATTED_VALUE",
             )
           ).values || [];
-      return res
-        .status(200)
-        .json({
-          mode: "live",
-          preferences: await readPrefs(),
-          entries: rr.flatMap((r, i) =>
-            r.some((v) => v !== "" && v !== null) ? [entry(r, i)] : [],
-          ),
-          goals: Object.fromEntries(
-            g
-              .filter((r) => ["Denis", "Hillary"].includes(r[0]))
-              .map((r) => [r[0], Number(r[1]) || 0]),
-          ),
-        });
+      return res.status(200).json({
+        mode: "live",
+        preferences: await readPrefs(),
+        plans:
+          (
+            await google(
+              range("Planejamento!A2:E") +
+                "?valueRenderOption=UNFORMATTED_VALUE",
+            )
+          ).values || [],
+        entries: rr.flatMap((r, i) =>
+          r.some((v) => v !== "" && v !== null) ? [entry(r, i)] : [],
+        ),
+        goals: Object.fromEntries(
+          g
+            .filter((r) => ["Denis", "Hillary"].includes(r[0]))
+            .map((r) => [r[0], Number(r[1]) || 0]),
+        ),
+      });
     }
     if (!["POST", "PUT", "DELETE", "PATCH"].includes(req.method))
       throw err("Método inválido.", 405);
@@ -308,11 +331,9 @@ export default async function handler(req, res) {
     else await mutate(req.method, d);
     return res.status(200).json({ ok: true });
   } catch (e) {
-    return res
-      .status(e.status || 500)
-      .json({
-        error: e.status ? e.message : "Erro de configuração ou conexão.",
-      });
+    return res.status(e.status || 500).json({
+      error: e.status ? e.message : "Erro de configuração ou conexão.",
+    });
   }
 }
 
@@ -329,6 +350,36 @@ async function readPrefs() {
   );
 }
 async function configure(d) {
+  if (d.plan) {
+    const [kind, owner, period, name, value] = d.plan;
+    const valid =
+      kind === "Orçamento"
+        ? ["Casa", "Casal", "Denis", "Hillary"].includes(owner) &&
+          /^\d{4}-(0[1-9]|1[0-2])$/.test(period) &&
+          cats.Despesa.includes(name)
+        : period === "" &&
+          (kind === "Limite"
+            ? ["Denis", "Hillary"].includes(owner)
+            : kind === "Cofrinho" && owner === "Casal");
+    if (
+      !valid ||
+      typeof name !== "string" ||
+      !name.trim() ||
+      name.length > 60 ||
+      !Number.isFinite(value) ||
+      value < 0 ||
+      value > 1e9 ||
+      Math.abs(value * 100 - Math.round(value * 100)) > 0.00001
+    )
+      throw err("Planejamento inválido.");
+    return google(
+      range("Planejamento!A:E") +
+        ":append?valueInputOption=RAW&insertDataOption=INSERT_ROWS",
+      "POST",
+      { values: [[kind, owner, period, name.trim(), value]] },
+    );
+  }
+
   if (d.invoice) {
     const m = d.paid || "";
     if (m && !/^\d{4}-(0[1-9]|1[0-2])$/.test(m)) throw err("Mês inválido.");

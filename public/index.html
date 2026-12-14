@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="referrer" content="no-referrer" />
     <title>Casa • Finanças</title>
-    <link rel="stylesheet" href="/style.css?v=2" />
+    <link rel="stylesheet" href="/style.css?v=2.1" />
   </head>
   <body>
     <div class="shell">
@@ -23,6 +23,9 @@
           ><button data-tab="report">Gastos do mês</button
           ><button data-tab="cards">Cartões</button
           ><button data-tab="goals">Metas</button>
+          <button data-tab="planning">Planejamento</button
+          ><button data-tab="calendar">Calendário</button
+          ><button data-tab="pets">Pets</button>
         </nav>
         <div class="head-actions">
           <button id="theme" aria-label="Alternar tema">☾</button
@@ -180,10 +183,55 @@
               Compras no crédito contam no mês da compra. Pendências fora do
               cartão ficam de fora. Selecione Casal para comparar os dois.
             </p>
+            <div id="compare"></div>
             <div id="report-data"></div>
           </article>
         </section>
+        <section class="view" id="planning" hidden>
+          <article class="card">
+            <h2>Orçamento por categoria</h2>
+            <p id="budget-note"></p>
+            <div id="budgets"></div>
+          </article>
+          <article class="card">
+            <h2>Divisão proporcional da casa</h2>
+            <p>
+              Considera o casal inteiro, mesmo com filtros. A divisão usa
+              receitas realizadas e despesas da casa pagas no mês, incluindo
+              faturas pagas. É uma simulação e não movimenta o saldo.
+            </p>
+            <div id="division"></div>
+          </article>
+        </section>
+        <section class="view" id="calendar" hidden>
+          <article class="card">
+            <h2>Calendário financeiro</h2>
+            <p>
+              Vencimentos e recebimentos por data. Selecione um dia para ver os
+              detalhes.
+            </p>
+            <div id="agenda"></div>
+          </article>
+        </section>
+        <section class="view" id="pets" hidden>
+          <article class="card">
+            <div class="top">
+              <h2>Ice e Marley</h2>
+              <button id="new-pet" class="primary">＋ Despesa pet</button>
+            </div>
+            <p>
+              Compras do mês na visão atual. Gastos compartilhados aparecem uma
+              vez, em Ambos.
+            </p>
+            <div id="pet-data"></div>
+          </article>
+        </section>
         <section id="cards" class="view" hidden>
+          <article class="card">
+            <h2>Limites dos cartões</h2>
+            <p id="limit-note"></p>
+            <div id="limits"></div>
+          </article>
           <article class="card">
             <h2>Faturas de cartão</h2>
             <p>
@@ -195,6 +243,15 @@
           </article>
         </section>
         <section id="goals" class="view" hidden>
+          <article class="card">
+            <h2>Cofrinhos do casal</h2>
+            <p>
+              Metas compartilhadas. O progresso soma os investimentos realizados
+              dos dois até o mês selecionado. Cada aporte sai do saldo uma única
+              vez.
+            </p>
+            <div id="jars"></div>
+          </article>
           <article class="card">
             <h2>Metas de investimento</h2>
             <p>Ajuste as metas na aba Metas da planilha.</p>
@@ -223,7 +280,8 @@
               <option>Investimento</option>
             </select></label
           ><label
-            >Valor (R$)<input
+            ><span id="value-label">Valor (R$)</span
+            ><input
               name="Valor"
               type="number"
               inputmode="decimal"
@@ -270,8 +328,33 @@
               <option>Outro</option>
             </select></label
           ><label
-            >Cartão<input name="Cartao" id="card-name" maxlength="60" /></label
-          ><label id="paid-label" hidden
+            >Cartão<input
+              name="Cartao"
+              id="card-name"
+              list="known-cards"
+              maxlength="60" /></label
+          ><label id="install-label" hidden
+            >Parcelas (1 a 60)<input
+              name="Parcelas"
+              type="number"
+              min="1"
+              max="60"
+              value="1"
+              required
+          /></label>
+          <small id="preview" class="full" aria-live="polite"></small>
+          <label id="pet-label" hidden
+            >Pet<select name="Pet">
+              <option value="">Não identificado</option>
+              <option>Ice</option>
+              <option>Marley</option>
+              <option>Ambos</option>
+            </select></label
+          >
+          <label id="jar-label" hidden
+            >Cofrinho<select name="Cofrinho"></select
+          ></label>
+          <label id="paid-label" hidden
             >Mês de pagamento deste item (vazio = em aberto)<input
               name="PagamentoFatura"
               type="month" /></label
@@ -311,6 +394,7 @@
       <button id="reset-theme">Restaurar padrão</button
       ><button class="primary" data-close="prefs">Concluir</button>
     </dialog>
-    <script src="/app.js?v=2"></script>
+    <script type="module" src="/app.js?v=2.1"></script>
+    <datalist id="known-cards"></datalist>
   </body>
 </html>

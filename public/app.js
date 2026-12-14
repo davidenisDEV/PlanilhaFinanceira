@@ -1,4 +1,6 @@
-"use strict";
+import { parts, shift, shares, planList, norm } from "./logic.js";
+let plans = [];
+("use strict");
 const $ = (id) => document.getElementById(id),
   q = (s) => [...document.querySelectorAll(s)],
   brl = (n) =>
@@ -354,6 +356,7 @@ function render() {
     '<p class="empty">Selecione Minha visão ou Casal para ver as metas.</p>';
   $("mini-goals").innerHTML = $("goal-list").innerHTML = gh;
   renderExtras(a);
+  renderPlanning(a);
   const base = new Date(month() + "-01T12:00:00");
   const hist = Array.from({ length: 6 }, (_, i) => {
     const d = new Date(base.getFullYear(), base.getMonth() - 5 + i, 1),
@@ -457,6 +460,7 @@ async function load() {
   const n = ++seq,
     revision = prefRevision;
   if (mode === "demo") {
+    plans = JSON.parse(localStorage.getItem("casa.demo.plans") || "[]");
     entries = JSON.parse(localStorage.getItem("casa.demo.entries") || "[]").map(
       (r, i) => ({ ...r, row: i + 2 }),
     );
@@ -467,6 +471,7 @@ async function load() {
   try {
     const j = await api();
     if (n !== seq) return;
+    plans = j.plans || [];
     entries = j.entries;
     goals = j.goals;
     mode = "live";
@@ -479,6 +484,7 @@ async function load() {
   } catch (e) {
     if (n !== seq) return;
     mode = "offline";
+    plans = [];
     entries = [];
     status(e.message, true);
     $("demo").hidden = false;
@@ -523,12 +529,25 @@ function payment() {
   $("card-name").disabled = !b;
   $("card-name").required = b;
   if (!b) $("card-name").value = "";
+  $("install-label").hidden = f.Parcelas.disabled = !is || !!editing;
+  extraFields();
+  preview();
 }
 function form(r, preset) {
   editing = r || null;
   pendingID = r?.ID || crypto.randomUUID();
   const f = $("entry-form");
   f.reset();
+  const names = new Set(
+    planList(plans)
+      .filter((x) => x.kind === "Cofrinho")
+      .map((x) => x.name),
+  );
+  if (r?.Cofrinho) names.add(r.Cofrinho);
+  f.elements.Cofrinho.replaceChildren(
+    new Option("Sem cofrinho", ""),
+    ...[...names].map((n) => new Option(n, n)),
+  );
   $("entry-title").textContent = r ? "Editar lançamento" : "Novo lançamento";
   $("entry-owner").textContent =
     "Responsável: " + (r?.Responsavel || profile());
@@ -551,6 +570,8 @@ function form(r, preset) {
       "Valor",
       "Observacoes",
       "PagamentoFatura",
+      "Pet",
+      "Cofrinho",
     ])
       f.elements[k].value = r[k] ?? "";
   payment();
@@ -559,13 +580,18 @@ function form(r, preset) {
 }
 async function write(method, d) {
   if (mode === "demo") {
+    if (d.plan) {
+      plans.push(d.plan);
+      localStorage.setItem("casa.demo.plans", JSON.stringify(plans));
+      return;
+    }
     if (method === "PATCH") {
       for (const x of d.invoice) entries[x.row - 2].PagamentoFatura = d.paid;
       localStorage.setItem("casa.demo.entries", JSON.stringify(entries));
       return;
     }
     const i = entries.findIndex((r) => r.ID === d.ID);
-    if (method === "POST") entries.push(d);
+    if (method === "POST") entries.push(...parts(d));
     else if (i < 0) throw Error("Registro não encontrado.");
     else if (method === "DELETE") entries.splice(i, 1);
     else entries[i] = d;
@@ -588,6 +614,12 @@ $("entry-form").onsubmit = async (e) => {
     row: editing?.row,
     version: editing?.version,
   });
+  if (
+    credit(d) &&
+    Number(d.Parcelas) > 1 &&
+    !confirm($("preview").textContent + " Confirmar compra?")
+  )
+    return;
   if (credit(d)) d.Status = "Realizado";
   else d.PagamentoFatura = "";
   busy = true;
@@ -652,7 +684,11 @@ $("demo").onclick = () => {
 };
 $("add").onclick = () => form();
 if ($("add-income")) $("add-income").onclick = () => form(null, "Receita");
-$("category").onchange = sourceLabel;
+$("category").onchange = () => {
+  sourceLabel();
+  extraFields();
+};
+$("entry-form").addEventListener("input", preview);
 $("entry-type").onchange = (e) => {
   categories(e.target.value);
   payment();
@@ -714,6 +750,8 @@ window.addEventListener("focus", () => {
     !$("entry").open &&
     !$("prefs").open &&
     $("bills").hidden &&
+    $("planning").hidden &&
+    $("goals").hidden &&
     $("cards").hidden
   )
     load();
@@ -886,4 +924,341 @@ async function change(method, data) {
     busy = false;
     render();
   }
+}
+
+function extraFields() {
+  const f = $("entry-form").elements;
+  $("pet-label").hidden = f.Pet.disabled = !(
+    f.Tipo.value === "Despesa" && f.Categoria.value.startsWith("Pets -")
+  );
+  $("jar-label").hidden = f.Cofrinho.disabled = f.Tipo.value !== "Investimento";
+}
+function preview() {
+  const f = $("entry-form").elements;
+  const card = f.Forma.value === "Crédito" && f.Tipo.value === "Despesa";
+  const split = card && !editing && Number(f.Parcelas.value) > 1;
+  $("preview").hidden = !card;
+  $("paid-label").hidden = f.PagamentoFatura.disabled = !card || split;
+  $("value-label").textContent = split
+    ? "Valor total da compra (R$)"
+    : "Valor (R$)";
+  $("due-label").textContent = split
+    ? "Primeiro vencimento"
+    : card
+      ? "Vencimento da fatura"
+      : f.Tipo.value === "Receita"
+        ? "Data de recebimento"
+        : "Vencimento";
+  f.Descricao.maxLength = split ? 152 : 160;
+  $("preview").textContent = editing
+    ? "Alterações valem apenas para este lançamento."
+    : split
+      ? "Informe o valor total e a data da primeira parcela."
+      : "Deixe o mês de pagamento vazio até quitar a fatura.";
+  if (split && f.Valor.value && f.Vencimento.value) {
+    try {
+      const rows = parts({
+        ...Object.fromEntries(new FormData($("entry-form"))),
+        ID: pendingID,
+      });
+      $("preview").textContent =
+        rows.length +
+        " parcelas de " +
+        brl(rows[0].Valor) +
+        (rows[0].Valor !== rows.at(-1).Valor
+          ? " a " + brl(rows.at(-1).Valor)
+          : "") +
+        " • " +
+        [rows[0], rows.at(-1)]
+          .map((r) => r.Vencimento.split("-").reverse().join("/"))
+          .join(" até ") +
+        ". Total de " +
+        brl(f.Valor.value) +
+        " no mês da compra.";
+    } catch (e) {
+      $("preview").textContent = e.message;
+    }
+  }
+}
+function spent(a) {
+  return a.filter(
+    (r) => credit(r) || (r.Tipo === "Despesa" && r.Status === "Realizado"),
+  );
+}
+function line(name, value, detail = "") {
+  return `<div class="line"><div>${esc(name)}<small>${esc(detail)}</small></div><strong>${esc(value)}</strong></div>`;
+}
+function movements(rows) {
+  return (
+    rows
+      .map((r) =>
+        line(
+          r.Descricao,
+          brl(r.Valor),
+          [
+            r.Responsavel,
+            r.Tipo,
+            r.Categoria,
+            credit(r)
+              ? r.PagamentoFatura
+                ? "Fatura paga"
+                : "Crédito em aberto"
+              : r.Status,
+          ].join(" · "),
+        ),
+      )
+      .join("") || empty()
+  );
+}
+function renderPlanning(a) {
+  const current = spent(a),
+    prior = spent(scoped(shift(month(), -1)));
+  const compareRows = $("breakdown").value
+    ? (rows) => rows.filter((r) => r.Responsavel === $("breakdown").value)
+    : (rows) => rows;
+  const nowSpent = compareRows(current),
+    previous = compareRows(prior);
+  const diff = Math.round((sum(nowSpent) - sum(previous)) * 100) / 100;
+  const pct = sum(previous)
+    ? " (" + ((diff / sum(previous)) * 100).toFixed(1).replace(".", ",") + "%)"
+    : "";
+  const left = new Map(group(previous, "Categoria")),
+    right = new Map(group(nowSpent, "Categoria"));
+  const names = [...new Set([...left.keys(), ...right.keys()])];
+  $("compare").innerHTML =
+    `<details open><summary>Comparativo com o mês anterior</summary>${line("Mês anterior", brl(sum(previous)), shift(month(), -1))}${line("Variação", (diff > 0 ? "+" : "") + brl(diff) + pct)}${names.length ? "<details><summary>Comparar categorias</summary>" + names.map((k) => line(k, brl(right.get(k)), "Antes " + brl(left.get(k)) + " · Diferença " + brl((right.get(k) || 0) - (left.get(k) || 0)))).join("") + "</details>" : ""}</details>`;
+  const pets = current.filter((r) => r.Categoria.startsWith("Pets -"));
+  $("pet-data").innerHTML =
+    line("Total do mês", brl(sum(pets))) +
+    ["Ice", "Marley", "Ambos", ""]
+      .map((name) => {
+        const rows = pets.filter((r) => (r.Pet || "") === name);
+        return `<details><summary>${name || "Não identificado"} · ${brl(sum(rows))}</summary>${movements(rows)}</details>`;
+      })
+      .join("");
+  $("new-pet").disabled = busy || mode === "offline";
+  $("new-pet").onclick = () => {
+    form();
+    const f = $("entry-form").elements;
+    f.Ambito.value = "Casa";
+    f.Categoria.value = "Pets - ração";
+    extraFields();
+  };
+  const household = entries.filter((r) => r.Mes === month()),
+    people = ["Denis", "Hillary"];
+  const incomes = people.map((p) =>
+    sum(
+      type(
+        household.filter((r) => r.Responsavel === p),
+        "Receita",
+        true,
+      ),
+    ),
+  );
+  const paid = people.map((p) =>
+    sum(
+      entries.filter(
+        (r) =>
+          r.Responsavel === p &&
+          r.Ambito === "Casa" &&
+          r.Tipo === "Despesa" &&
+          (credit(r)
+            ? r.PagamentoFatura === month()
+            : r.Mes === month() && r.Status === "Realizado"),
+      ),
+    ),
+  );
+  const total = paid[0] + paid[1],
+    fair = shares(total, ...incomes);
+  $("division").innerHTML =
+    line("Total pago pela casa", brl(total)) +
+    (fair
+      ? people
+          .map((p, i) =>
+            line(
+              p +
+                " · " +
+                ((100 * incomes[i]) / (incomes[0] + incomes[1])).toFixed(1) +
+                "%",
+              brl(fair[i]),
+              "Receita " + brl(incomes[i]) + " · Já pagou " + brl(paid[i]),
+            ),
+          )
+          .join("") + settlement(fair[0] - paid[0])
+      : "<p>Registre receitas realizadas para calcular a divisão.</p>");
+  const limits = entries.filter(
+    (r) => credit(r) && r.Responsavel === profile(),
+  );
+  $("known-cards").replaceChildren(
+    ...[
+      ...new Set([
+        ...limits.map((r) => r.Cartao),
+        ...planList(plans)
+          .filter((x) => x.kind === "Limite" && x.owner === profile())
+          .map((x) => x.name),
+      ]),
+    ]
+      .filter(Boolean)
+      .map((n) => new Option(n, n)),
+  );
+  $("limit-note").textContent =
+    "Cartões de " +
+    profile() +
+    " · Todas as parcelas em aberto, inclusive futuras, comprometem o limite. Use o mesmo nome da compra.";
+  const owner =
+    scope() === "mine" ? profile() : scope() === "house" ? "Casa" : "Casal";
+  $("budget-note").textContent =
+    owner +
+    " · " +
+    month() +
+    " · Compras no crédito contam pelo valor total no mês da compra.";
+  planningBox("limits", "Limite", profile(), "", (n) =>
+    sum(limits.filter((r) => norm(r.Cartao) === norm(n) && !r.PagamentoFatura)),
+  );
+  planningBox("budgets", "Orçamento", owner, month(), (n) =>
+    sum(current.filter((r) => r.Categoria === n)),
+  );
+  planningBox("jars", "Cofrinho", "Casal", "", (n) =>
+    sum(
+      type(
+        entries.filter((r) => r.Mes <= month() && norm(r.Cofrinho) === norm(n)),
+        "Investimento",
+        true,
+      ),
+    ),
+  );
+  calendar(a);
+}
+function settlement(amount) {
+  if (Math.abs(amount) < 0.005) return "<p>Divisão equilibrada.</p>";
+  return (
+    "<p>Ajuste sugerido · " +
+    (amount > 0 ? "Denis para Hillary" : "Hillary para Denis") +
+    " · " +
+    brl(Math.abs(amount)) +
+    "</p>"
+  );
+}
+function planningBox(id, kind, owner, period, usage) {
+  const box = $(id),
+    items = planList(plans).filter(
+      (x) => x.kind === kind && x.owner === owner && x.period === period,
+    );
+  const jar = id === "jars",
+    card = id === "limits";
+  const disabled = busy || mode === "offline";
+  const input =
+    id === "budgets"
+      ? '<select aria-label="Categoria" name="item">' +
+        cats.Despesa.map((x) => "<option>" + esc(x) + "</option>").join("") +
+        "</select>"
+      : '<input name="item" ' +
+        (card ? 'list="known-cards"' : "") +
+        ' required maxlength="60" placeholder="' +
+        (card ? "Nome do cartão" : "Ex.: Viagem") +
+        '" aria-label="Nome">';
+  const hint = jar ? "Meta" : card ? "Limite" : "Orçamento";
+  box.innerHTML =
+    `<form class="plan-form">${input}<input name="amount" aria-label="${hint} em reais" type="number" step="0.01" min="0.01" max="1000000000" inputmode="decimal" placeholder="${hint} (R$)" required><button class="primary">Salvar</button></form>` +
+    items
+      .map(({ name, value }, i) => {
+        const actual = usage(name),
+          rest = Math.round((value - actual) * 100) / 100;
+        const desc = jar
+          ? rest > 0
+            ? "Faltam " + brl(rest)
+            : "Meta atingida"
+          : rest >= 0
+            ? "Disponível " + brl(rest)
+            : "Acima do limite " + brl(-rest);
+        return `<div class="goal">${line(name, brl(actual) + " / " + brl(value), desc)}<div class="track"><i style="width:${Math.min(100, (100 * actual) / value)}%;background:var(--${!jar && rest < 0 ? "expense" : "income"})"></i></div><div class="actions">${jar ? '<button data-action="deposit">＋ Aporte</button>' : ""}<button data-action="edit">Editar</button><button data-action="remove">Remover</button></div></div>`;
+      })
+      .join("");
+  const f = box.querySelector("form");
+  const send = (n, v) => {
+    if (!busy && !disabled && n.trim())
+      return change("PATCH", { plan: [kind, owner, period, n.trim(), v] });
+  };
+  f.onsubmit = (e) => {
+    e.preventDefault();
+    send(f.elements.namedItem("item").value, Number(f.elements.amount.value));
+  };
+  box.querySelectorAll(".goal").forEach(
+    (node, i) =>
+      (node.onclick = (e) => {
+        const { name, value } = items[i];
+        switch (e.target.dataset.action) {
+          case "edit":
+            f.elements.namedItem("item").value = name;
+            f.elements.amount.value = value;
+            f.elements.amount.focus();
+            break;
+          case "remove":
+            if (
+              confirm(
+                "Remover " +
+                  name +
+                  " do planejamento? Os lançamentos serão preservados.",
+              )
+            )
+              send(name, 0);
+            break;
+          case "deposit":
+            form(null, "Investimento");
+            $("entry-form").elements.Cofrinho.value = name;
+            $("description").value = "Aporte · " + name;
+            break;
+        }
+      }),
+  );
+  box.querySelectorAll("button").forEach((b) => (b.disabled = disabled));
+}
+function calendar(a) {
+  const m = month(),
+    first = new Date(m + "-01T12:00:00"),
+    end = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
+  const events = entries.filter(
+    (r) => visible(r) && String(r.Vencimento || "").slice(0, 7) === m,
+  );
+  const undated = a.filter((r) => !r.Vencimento);
+  const days = Array.from({ length: end }, (_, i) =>
+    events.filter((r) => Number(r.Vencimento.slice(-2)) === i + 1),
+  );
+  const grid = $("agenda");
+  grid.innerHTML =
+    '<div class="cal">' +
+    ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"]
+      .map((x) => "<small>" + x + "</small>")
+      .join("") +
+    "<span></span>".repeat(first.getDay()) +
+    days
+      .map(
+        (rows, i) =>
+          `<button data-day="${i}" ${rows.length ? "" : "disabled"}>${i + 1}${rows.length ? "<small>" + rows.length + "</small>" : ""}</button>`,
+      )
+      .join("") +
+    '</div><div class="top"><h2>Agenda do mês</h2><button data-all>Ver mês</button></div><div id="dates"></div>';
+  const show = (index) => {
+    $("dates").innerHTML =
+      days
+        .map((rows, i) =>
+          !rows.length || (index !== undefined && index !== i)
+            ? ""
+            : `<h3>Dia ${i + 1}</h3>${movements(rows)}`,
+        )
+        .join("") || (index === undefined ? "<p>Sem datas neste mês.</p>" : "");
+    if (index === undefined && undated.length)
+      $("dates").innerHTML +=
+        "<details><summary>Sem data definida · " +
+        undated.length +
+        "</summary>" +
+        movements(undated) +
+        "</details>";
+  };
+  grid.onclick = (e) => {
+    const b = e.target.closest("button");
+    if (b)
+      show(b.dataset.day === undefined ? undefined : Number(b.dataset.day));
+  };
+  show();
 }
