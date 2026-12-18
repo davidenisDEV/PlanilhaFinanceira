@@ -646,3 +646,29 @@ header nav button {
     margin-bottom: 16px;
   }
 }
+.bill-upload {
+  background: var(--soft);
+  padding: 18px;
+  border-radius: 16px;
+  margin: 16px 0;
+}
+#document {
+  width: 100%;
+  max-width: 450px;
+}
+#day {
+  width: 85px;
+}
+#utilities > button {
+  margin: 0 8px 12px 0;
+}
+#portions {
+  font-size: 15px;
+  color: var(--ink);
+  padding: 12px;
+  background: var(--soft);
+  border-radius: 12px;
+}
+#house-cost {
+  margin-bottom: 18px;
+}

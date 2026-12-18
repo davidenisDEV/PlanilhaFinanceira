@@ -1,6 +1,6 @@
 {
   "name": "casa-financas",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -8,6 +8,13 @@
   },
   "scripts": {
     "test": "node --test",
-    "start": "npx vercel dev"
+    "start": "npx vercel dev",
+    "build": "node build.js"
+  },
+  "dependencies": {
+    "pdfjs-dist": "4.10.38",
+    "tesseract.js": "6.0.1",
+    "tesseract.js-core": "6.1.2",
+    "@tesseract.js-data/por": "1.0.0"
   }
 }

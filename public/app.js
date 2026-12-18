@@ -1,3 +1,11 @@
+import {
+  today,
+  shared,
+  scheduled,
+  portion,
+  effective,
+  readBill,
+} from "./bill.js";
 import { parts, shift, shares, planList, norm } from "./logic.js";
 let plans = [];
 ("use strict");
@@ -158,11 +166,44 @@ function restore(remote) {
 function visible(r) {
   return (
     scope() === "all" ||
-    (scope() === "house" ? r.Ambito === "Casa" : r.Responsavel === profile())
+    (scope() === "house"
+      ? r.Ambito === "Casa"
+      : r.Responsavel === profile() || shared(r))
   );
 }
+function view(r) {
+  const obj = { ...r, original: r, Status: effective(r, currentDay) };
+  if (scope() === "mine" && shared(r)) {
+    obj.Valor = portion(r, profile());
+    obj.Responsavel = profile();
+  }
+  return obj;
+}
 function scoped(m) {
-  return entries.filter((r) => r.Mes === m && visible(r));
+  return entries.filter((r) => r.Mes === m && visible(r)).map(view);
+}
+function byPerson(rows) {
+  return rows.flatMap((r) =>
+    shared(r) && scope() !== "mine"
+      ? ["Denis", "Hillary"].map((w) => ({
+          ...r,
+          Responsavel: w,
+          Valor: portion(r, w),
+        }))
+      : r,
+  );
+}
+function displayStatus(r) {
+  return r.Desconto
+    ? (r.Desconto <= currentDay ? "Descontado em " : "Agendado para ") +
+        localDate(r.Desconto)
+    : r.Status;
+}
+function localDate(d) {
+  return String(d).split("-").reverse().join("/");
+}
+function billDay() {
+  return planList(plans).find((x) => x.kind === "Dia")?.value || 10;
 }
 function credit(r) {
   return r.Tipo === "Despesa" && r.Forma === "Crédito";
@@ -172,7 +213,7 @@ function due(r) {
 }
 function cash(m) {
   const regular = type(scoped(m), "Despesa").filter((r) => !credit(r));
-  const cards = entries.filter((r) => visible(r) && credit(r));
+  const cards = entries.filter((r) => visible(r) && credit(r)).map(view);
   const paid =
     sum(regular.filter((r) => r.Status === "Realizado")) +
     sum(cards.filter((r) => r.PagamentoFatura === m));
@@ -199,6 +240,7 @@ function render() {
   if (!month())
     $("month").value =
       now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0");
+  currentDay = today();
   const a = scoped(month()),
     inc = sum(type(a, "Receita", true)),
     { paid: exp, pending } = cash(month()),
@@ -220,6 +262,7 @@ function render() {
     variable: sum(type(a, "Despesa").filter((r) => r.Natureza === "Variável")),
   }))
     $(k).textContent = mode === "offline" ? "—" : brl(v);
+  renderCosts();
   const g = group(type(a, "Despesa"), "Categoria"),
     colors = [
       prefs().accent,
@@ -302,14 +345,16 @@ function render() {
           '<div class="line"><div>' +
           esc(r.Descricao) +
           "<small>" +
-          esc(r.Responsavel) +
+          esc(
+            shared(r) && scope() !== "mine" ? "Denis e Hillary" : r.Responsavel,
+          ) +
           " · " +
           esc(
             credit(r)
               ? r.PagamentoFatura
                 ? "Fatura paga · " + r.PagamentoFatura
                 : "Fatura em aberto"
-              : r.Status,
+              : displayStatus(r),
           ) +
           '</small></div><strong class="' +
           (r.Tipo === "Receita" ? "positive" : "negative") +
@@ -408,31 +453,34 @@ function renderTable() {
           '<div class="record"><div><b>' +
           esc(r.Descricao) +
           "</b><small>" +
-          esc(r.Responsavel) +
+          esc(
+            shared(r) && scope() !== "mine" ? "Denis e Hillary" : r.Responsavel,
+          ) +
           " · " +
           esc(r.Categoria) +
           "</small></div><div><small>" +
-          esc(r.Vencimento || r.Mes) +
+          esc(r.Vencimento ? localDate(r.Vencimento) : r.Mes) +
           " · " +
           esc(
             credit(r)
               ? r.PagamentoFatura
                 ? "Fatura paga · " + r.PagamentoFatura
                 : "Fatura em aberto"
-              : r.Status,
+              : displayStatus(r),
           ) +
           "</small>" +
           esc(credit(r) ? "Crédito · " + r.Cartao : r.Tipo) +
           " · " +
           esc(r.Ambito) +
+          (shared(r) ? " · 50/50" : "") +
           '</div><strong class="' +
           (r.Tipo === "Receita" ? "positive" : "negative") +
           '">' +
           brl(r.Valor) +
           '</strong><div class="record-actions"><button data-edit="' +
-          entries.indexOf(r) +
+          entries.indexOf(r.original || r) +
           '">Editar</button><button data-delete="' +
-          entries.indexOf(r) +
+          entries.indexOf(r.original || r) +
           '">Excluir</button></div></div>',
       )
       .join("") || empty();
@@ -532,6 +580,7 @@ function payment() {
   $("install-label").hidden = f.Parcelas.disabled = !is || !!editing;
   extraFields();
   preview();
+  updateSplit();
 }
 function form(r, preset) {
   editing = r || null;
@@ -574,6 +623,12 @@ function form(r, preset) {
       "Cofrinho",
     ])
       f.elements[k].value = r[k] ?? "";
+  f.elements.Pessoa.value = r?.Responsavel || profile();
+  f.elements.Rateio.value = r ? r.Rateio || "Individual" : "50/50";
+  f.elements.Desconto.value = r?.Desconto || "";
+  if (r?.Desconto) f.elements.Status.value = "Agendar";
+  if (!r && scope() === "house" && f.elements.Tipo.value === "Despesa")
+    f.elements.Ambito.value = "Casa";
   payment();
   $("save-error").textContent = "";
   $("entry").showModal();
@@ -620,12 +675,33 @@ $("entry-form").onsubmit = async (e) => {
     !confirm($("preview").textContent + " Confirmar compra?")
   )
     return;
+  if (d.Pessoa) d.Responsavel = d.Pessoa;
+  if (d.Ambito !== "Casa" || d.Tipo !== "Despesa") d.Rateio = "";
+  if (d.Status === "Agendar") d.Status = "Pendente";
+  if (credit(d) || !d.Desconto) d.Desconto = "";
+  if (
+    !editing &&
+    d.Ambito === "Casa" &&
+    d.Tipo === "Despesa" &&
+    entries.some(
+      (r) =>
+        r.Tipo === "Despesa" &&
+        r.Ambito === "Casa" &&
+        r.Categoria === d.Categoria &&
+        r.Mes === d.Mes &&
+        (Number(r.Valor) === d.Valor ||
+          ["Energia", "Água", "Internet"].includes(d.Categoria)),
+    ) &&
+    !confirm("Já há uma conta semelhante neste mês. Deseja adicionar outra?")
+  )
+    return;
   if (credit(d)) d.Status = "Realizado";
   else d.PagamentoFatura = "";
   busy = true;
   $("save").disabled = true;
   try {
     await write(editing ? "PUT" : "POST", d);
+    $("month").value = d.Mes;
     $("entry").close();
     await load();
   } catch (e) {
@@ -642,7 +718,12 @@ $("rows").onclick = async (e) => {
   if (b.dataset.edit !== undefined) form(entries[Number(b.dataset.edit)]);
   if (b.dataset.delete !== undefined) {
     const r = entries[Number(b.dataset.delete)];
-    if (!confirm("Excluir " + r.Descricao + "?")) return;
+    if (
+      !confirm(
+        "Excluir " + r.Descricao + (shared(r) ? " dos dois perfis" : "") + "?",
+      )
+    )
+      return;
     busy = true;
     try {
       await write("DELETE", r);
@@ -655,7 +736,8 @@ $("rows").onclick = async (e) => {
     }
   }
 };
-const now = new Date();
+let currentDay = today();
+const now = new Date(currentDay + "T12:00:00");
 $("month").value =
   now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0");
 $("profile").value =
@@ -761,79 +843,8 @@ function renderExtras(a) {
   $("breakdown").disabled = scope() === "mine";
   if (scope() === "mine") $("breakdown").value = "";
   const blocked = busy || mode === "offline";
-  const key = profile() + "|" + month() + "|" + mode;
-  const drafts = new Map(
-    q(".utility").map((f) => [
-      f.dataset.index,
-      [...f.elements].map((el) => el.value),
-    ]),
-  );
-  const same = $("utilities").dataset.context === key;
-  $("utilities").dataset.context = key;
-  const bills = ["Energia", "Água", "Internet"];
-  const existing = entries.filter(
-    (r) =>
-      r.Mes === month() &&
-      r.Tipo === "Despesa" &&
-      r.Ambito === "Casa" &&
-      r.Responsavel === profile(),
-  );
-  $("utilities").innerHTML =
-    bills
-      .map((c, i) => {
-        const matches = existing.filter((r) => r.Categoria === c);
-        const name = c === "Energia" ? "Luz" : c;
-        return matches.length
-          ? matches
-              .map(
-                (r) =>
-                  `<div class="line"><span>${name}<small>${esc(r.Responsavel)} · ${credit(r) ? "Crédito" : esc(r.Status)}</small></span><strong>${brl(r.Valor)}</strong><button data-bill="${entries.indexOf(r)}">Editar</button></div>`,
-              )
-              .join("")
-          : `<form class="utility line" data-index="${i}"><label for="cost${i}">${name}</label><input id="cost${i}" aria-label="${name}" type="number" placeholder="R$ 0,00" min="0.01" step="0.01" inputmode="decimal" required><select aria-label="Pagamento de ${name}"><option value="Realizado">Paga</option><option value="Pendente">Pendente</option></select><select aria-label="Forma de pagamento de ${name}"><option>Pix</option><option>Boleto</option><option>Débito</option><option>Dinheiro</option><option>Transferência</option><option>Outro</option></select><button class="primary">Salvar</button></form>`;
-      })
-      .join("") +
-    "<p>Registro rápido para " +
-    profile() +
-    ". Para pagar no crédito, use Novo lançamento e informe o vencimento.</p>";
-  q("#utilities button,#house-buy").forEach((b) => (b.disabled = blocked));
-  if (same)
-    q(".utility").forEach((f) => {
-      const draft = drafts.get(f.dataset.index);
-      if (draft) draft.forEach((v, i) => (f.elements[i].value = v));
-    });
-  q(".utility").forEach(
-    (f) =>
-      (f.onsubmit = async (e) => {
-        e.preventDefault();
-        if (busy || mode === "offline") return;
-        const c = bills[f.dataset.index];
-        const d = {
-          ID: (f.dataset.uuid ||= crypto.randomUUID()),
-          Mes: month(),
-          Responsavel: profile(),
-          Tipo: "Despesa",
-          Ambito: "Casa",
-          Natureza: "Fixa",
-          Categoria: c,
-          Descricao: c,
-          Forma: f.querySelectorAll("select")[1].value,
-          Status: f.querySelector("select").value,
-          Valor: Number(f.querySelector("input").value),
-        };
-        await change("POST", d);
-      }),
-  );
-  $("utilities").onclick = (e) => {
-    if (!busy && e.target.dataset.bill) form(entries[+e.target.dataset.bill]);
-  };
-  $("house-buy").onclick = () => {
-    form();
-    const f = $("entry-form").elements;
-    f.Ambito.value = "Casa";
-    f.Categoria.value = "Casa - produtos e utensílios";
-  };
-  const report = type(a, "Despesa").filter(
+  renderBills(blocked);
+  const report = type(byPerson(a), "Despesa").filter(
     (r) =>
       (credit(r) || r.Status === "Realizado") &&
       (!$("breakdown").value || r.Responsavel === $("breakdown").value),
@@ -859,7 +870,7 @@ function renderExtras(a) {
   const cards = entries
     .filter(
       (r) =>
-        visible(r) &&
+        (scope() === "mine" ? r.Responsavel === profile() : visible(r)) &&
         credit(r) &&
         (due(r) === month() ||
           r.Mes === month() ||
@@ -879,7 +890,7 @@ function renderExtras(a) {
   const invoices = [...byCard.values()];
   const open = cards.filter((r) => due(r) === month() && !r.PagamentoFatura);
   $("card-list").innerHTML =
-    `<div class="split"><div><small>Em aberto com vencimento no mês</small><strong>${brl(sum(open))}</strong></div><div><small>Pago no mês</small><strong>${brl(sum(cards.filter((r) => r.PagamentoFatura === month())))}</strong></div></div><p>Compras, vencimentos e pagamentos ligados ao mês selecionado. Os valores seguem o filtro de visualização.</p>` +
+    `<div class="split"><div><small>Em aberto com vencimento no mês</small><strong>${brl(sum(open))}</strong></div><div><small>Pago no mês</small><strong>${brl(sum(cards.filter((r) => r.PagamentoFatura === month())))}</strong></div></div><p>Compras, vencimentos e pagamentos ligados ao mês selecionado. Faturas pelo valor integral no perfil do titular. O saldo considera a parte de cada um.</p>` +
     (invoices
       .map((rows, i) => {
         const r = rows[0],
@@ -1003,7 +1014,7 @@ function movements(rows) {
               ? r.PagamentoFatura
                 ? "Fatura paga"
                 : "Crédito em aberto"
-              : r.Status,
+              : displayStatus(r),
           ].join(" · "),
         ),
       )
@@ -1011,8 +1022,8 @@ function movements(rows) {
   );
 }
 function renderPlanning(a) {
-  const current = spent(a),
-    prior = spent(scoped(shift(month(), -1)));
+  const current = spent(byPerson(a)),
+    prior = spent(byPerson(scoped(shift(month(), -1))));
   const compareRows = $("breakdown").value
     ? (rows) => rows.filter((r) => r.Responsavel === $("breakdown").value)
     : (rows) => rows;
@@ -1041,51 +1052,10 @@ function renderPlanning(a) {
     form();
     const f = $("entry-form").elements;
     f.Ambito.value = "Casa";
+    updateSplit();
     f.Categoria.value = "Pets - ração";
     extraFields();
   };
-  const household = entries.filter((r) => r.Mes === month()),
-    people = ["Denis", "Hillary"];
-  const incomes = people.map((p) =>
-    sum(
-      type(
-        household.filter((r) => r.Responsavel === p),
-        "Receita",
-        true,
-      ),
-    ),
-  );
-  const paid = people.map((p) =>
-    sum(
-      entries.filter(
-        (r) =>
-          r.Responsavel === p &&
-          r.Ambito === "Casa" &&
-          r.Tipo === "Despesa" &&
-          (credit(r)
-            ? r.PagamentoFatura === month()
-            : r.Mes === month() && r.Status === "Realizado"),
-      ),
-    ),
-  );
-  const total = paid[0] + paid[1],
-    fair = shares(total, ...incomes);
-  $("division").innerHTML =
-    line("Total pago pela casa", brl(total)) +
-    (fair
-      ? people
-          .map((p, i) =>
-            line(
-              p +
-                " · " +
-                ((100 * incomes[i]) / (incomes[0] + incomes[1])).toFixed(1) +
-                "%",
-              brl(fair[i]),
-              "Receita " + brl(incomes[i]) + " · Já pagou " + brl(paid[i]),
-            ),
-          )
-          .join("") + settlement(fair[0] - paid[0])
-      : "<p>Registre receitas realizadas para calcular a divisão.</p>");
   const limits = entries.filter(
     (r) => credit(r) && r.Responsavel === profile(),
   );
@@ -1128,16 +1098,6 @@ function renderPlanning(a) {
     ),
   );
   calendar(a);
-}
-function settlement(amount) {
-  if (Math.abs(amount) < 0.005) return "<p>Divisão equilibrada.</p>";
-  return (
-    "<p>Ajuste sugerido · " +
-    (amount > 0 ? "Denis para Hillary" : "Hillary para Denis") +
-    " · " +
-    brl(Math.abs(amount)) +
-    "</p>"
-  );
 }
 function planningBox(id, kind, owner, period, usage) {
   const box = $(id),
@@ -1217,10 +1177,26 @@ function calendar(a) {
   const m = month(),
     first = new Date(m + "-01T12:00:00"),
     end = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
-  const events = entries.filter(
-    (r) => visible(r) && String(r.Vencimento || "").slice(0, 7) === m,
-  );
-  const undated = a.filter((r) => !r.Vencimento);
+  const events = entries
+    .filter(visible)
+    .map(view)
+    .flatMap((r) => {
+      const out = [];
+      if (r.Vencimento?.slice(0, 7) === m)
+        out.push({
+          ...r,
+          Descricao:
+            (r.Tipo === "Despesa" ? "Vencimento · " : "") + r.Descricao,
+        });
+      if (r.Desconto?.slice(0, 7) === m && r.Desconto !== r.Vencimento)
+        out.push({
+          ...r,
+          Vencimento: r.Desconto,
+          Descricao: "Desconto · " + r.Descricao,
+        });
+      return out;
+    });
+  const undated = a.filter((r) => !r.Vencimento && !r.Desconto);
   const days = Array.from({ length: end }, (_, i) =>
     events.filter((r) => Number(r.Vencimento.slice(-2)) === i + 1),
   );
@@ -1262,3 +1238,155 @@ function calendar(a) {
   };
   show();
 }
+
+function renderCosts() {
+  const house = scope() === "house";
+  $("cash-summary").hidden = house;
+  $("house-cost").hidden = !house;
+  const rows = entries.filter(
+    (r) => r.Ambito === "Casa" && r.Mes === month() && r.Tipo === "Despesa",
+  );
+  const total = sum(rows);
+  const each = (who) =>
+    rows.reduce((s, r) => s + Math.round(portion(r, who) * 100), 0) / 100;
+  const breakdown =
+    line("Denis", brl(each("Denis"))) +
+    line("Hillary", brl(each("Hillary"))) +
+    line("Compartilhado", brl(sum(rows.filter(shared)))) +
+    line("Individual", brl(sum(rows.filter((r) => !shared(r)))));
+  $("division").innerHTML = breakdown;
+  $("house-cost").innerHTML =
+    "<small>CUSTO DA CASA · " +
+    esc(month()) +
+    '</small><h2 class="big">' +
+    (mode === "offline" ? "—" : brl(total)) +
+    "</h2><p>Despesas do mês, incluindo compras no crédito e contas agendadas. Os salários ficam nos perfis pessoais.</p>" +
+    breakdown;
+}
+function updateSplit() {
+  const f = $("entry-form").elements,
+    house = f.Ambito.value === "Casa" && f.Tipo.value === "Despesa";
+  const can = house && f.Forma.value !== "Crédito";
+  const opt = [...f.Status.options].find((o) => o.value === "Agendar");
+  if (opt) opt.disabled = !can;
+  if (!can && f.Status.value === "Agendar") f.Status.value = "Realizado";
+  const auto = can && f.Status.value === "Agendar";
+  $("split-label").hidden = f.Rateio.disabled = !house;
+  $("person-label").hidden = f.Pessoa.disabled = !house;
+  $("entry-owner").hidden = house;
+  $("schedule-label").hidden = f.Desconto.disabled = !auto;
+  f.Desconto.required = auto;
+  if (auto && f.Mes.value) {
+    f.Desconto.min = f.Mes.value + "-01";
+    f.Desconto.max = scheduled(f.Mes.value, 31);
+    if (!f.Desconto.value.startsWith(f.Mes.value))
+      f.Desconto.value = scheduled(f.Mes.value, billDay());
+  }
+  const row = {
+    Tipo: "Despesa",
+    Ambito: "Casa",
+    Rateio: f.Rateio.value,
+    Valor: Number(f.Valor.value),
+    Responsavel: f.Pessoa.value,
+  };
+  $("portions").hidden = !house;
+  $("portions").textContent = house
+    ? "Denis " +
+      brl(portion(row, "Denis")) +
+      " · Hillary " +
+      brl(portion(row, "Hillary")) +
+      (auto ? " · Desconto automático no painel, sem pagamento bancário." : "")
+    : "";
+}
+function startBill(info = {}) {
+  form();
+  const f = $("entry-form").elements;
+  f.Ambito.value = "Casa";
+  f.Natureza.value = "Fixa";
+  f.Forma.value = "Boleto";
+  f.Categoria.value = info.category || "Outras despesas";
+  f.Descricao.value =
+    info.category === "Outras despesas" ? "" : info.category || "";
+  f.Valor.value = info.amount || "";
+  f.Vencimento.value = info.date || "";
+  f.Status.value = "Agendar";
+  f.Mes.value = info.date?.slice(0, 7) || month();
+  f.Desconto.value = scheduled(f.Mes.value, billDay());
+  payment();
+  $("entry-title").textContent = "Revisar conta da casa";
+  $("save-error").textContent = info.imported
+    ? "Confira valor total, categoria, mês de desconto e vencimento. Complete os campos em branco."
+    : "";
+}
+function renderBills(blocked) {
+  $("day").value = billDay();
+  const rows = entries.filter(
+    (r) => r.Mes === month() && r.Ambito === "Casa" && r.Tipo === "Despesa",
+  );
+  $("utilities").innerHTML =
+    ["Energia", "Água", "Internet"]
+      .map(
+        (c) =>
+          '<button data-new="' +
+          c +
+          '">＋ ' +
+          (c === "Energia" ? "Luz" : c) +
+          "</button>",
+      )
+      .join("") +
+    rows
+      .map(
+        (r) =>
+          `<div class="line"><div>${esc(r.Descricao)}<small>${shared(r) ? "50/50" : "Individual · " + esc(r.Responsavel)} · ${credit(r) ? "Crédito" : esc(displayStatus(r))}${r.Vencimento ? " · Vence " + esc(localDate(r.Vencimento)) : ""}</small></div><strong>${brl(r.Valor)}</strong><button data-bill="${entries.indexOf(r)}">Editar</button></div>`,
+      )
+      .join("");
+  q("#bills button,#document").forEach((b) => (b.disabled = blocked));
+}
+const fields = $("entry-form").elements;
+fields.Status.add(new Option("Agendar desconto", "Agendar"));
+for (const k of ["Ambito", "Rateio", "Pessoa", "Status", "Mes", "Valor"])
+  fields[k].addEventListener("input", updateSplit);
+$("day-form").onsubmit = async (e) => {
+  e.preventDefault();
+  if (!busy)
+    await change("PATCH", {
+      plan: ["Dia", "Casal", "", "Desconto", Number($("day").value)],
+    });
+};
+$("manual-bill").onclick = () => startBill();
+$("utilities").onclick = (e) => {
+  if (busy) return;
+  if (e.target.dataset.new) startBill({ category: e.target.dataset.new });
+  if (e.target.dataset.bill !== undefined)
+    form(entries[+e.target.dataset.bill]);
+};
+$("house-buy").onclick = () => {
+  form();
+  fields.Ambito.value = "Casa";
+  fields.Categoria.value = "Casa - produtos e utensílios";
+  updateSplit();
+};
+$("document").onchange = async (e) => {
+  const file = e.target.files[0];
+  if (!file || busy) return;
+  const notify = (msg) => ($("reading").textContent = msg);
+  busy = true;
+  render();
+  notify("Lendo cobrança…");
+  try {
+    const info = await readBill(file, notify);
+    notify("Confira os dados antes de salvar.");
+    startBill({ ...info, imported: true });
+  } catch {
+    notify(
+      "Não consegui ler o documento. Use uma foto nítida ou digite os dados.",
+    );
+  } finally {
+    busy = false;
+    e.target.value = "";
+    render();
+  }
+};
+setInterval(() => {
+  if (currentDay !== today() && !busy) render();
+}, 30000);

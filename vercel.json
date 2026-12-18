@@ -1,6 +1,6 @@
 {
   "framework": null,
-  "buildCommand": null,
+  "buildCommand": "node build.js",
   "outputDirectory": "public",
   "headers": [
     {

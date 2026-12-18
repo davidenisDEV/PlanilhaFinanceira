@@ -12,7 +12,7 @@ test("API da casa em uma planilha simulada", async (t) => {
   process.env.SHEET_ID = "mock";
   process.env.ACCESS_TOKEN = "x".repeat(40);
   const header =
-    "Mes Vencimento Responsavel Ambito Tipo Categoria Descricao Natureza Forma Cartao Valor Status Observacoes ID PagamentoFatura Pet Cofrinho".split(
+    "Mes Vencimento Responsavel Ambito Tipo Categoria Descricao Natureza Forma Cartao Valor Status Observacoes ID PagamentoFatura Pet Cofrinho Rateio Desconto".split(
       " ",
     );
   const db = [header],
@@ -23,7 +23,7 @@ test("API da casa em uma planilha simulada", async (t) => {
     let value;
     if (u.includes("oauth2.googleapis.com"))
       value = { access_token: "test", expires_in: 1 };
-    else if (u.includes("Lancamentos!A1:Q5001")) value = { values: db };
+    else if (u.includes("Lancamentos!A1:S5001")) value = { values: db };
     else if (u.includes("Planejamento!A:E:append")) {
       plans.push(JSON.parse(opts.body).values[0]);
       value = {};
@@ -121,6 +121,40 @@ test("API da casa em uma planilha simulada", async (t) => {
   const plan = ["Orçamento", "Casal", "2027-01", "Lazer", 150];
   assert.equal((await call("PATCH", { plan })).code, 200);
   assert.deepEqual((await call("GET")).plans, [plan]);
+  const bill = {
+    ...entry,
+    ID: crypto.randomUUID(),
+    Ambito: "Casa",
+    Forma: "Boleto",
+    Categoria: "Água",
+    Rateio: "50/50",
+    Desconto: "2026-12-10",
+    Valor: 142.87,
+  };
+  assert.equal((await call("POST", bill)).code, 200);
+  assert.equal((await call("POST", bill)).code, 200);
+  const saved = (await call("GET")).entries.filter((x) => x.ID === bill.ID);
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].Desconto, bill.Desconto);
+  assert.equal(saved[0].Rateio, "50/50");
+  assert.equal(
+    (
+      await call("POST", {
+        ...bill,
+        Desconto: "2027-01-10",
+        ID: crypto.randomUUID(),
+      })
+    ).code,
+    400,
+  );
+  assert.equal(
+    (await call("PATCH", { plan: ["Dia", "Casal", "", "Desconto", 10] })).code,
+    200,
+  );
+  assert.equal(
+    (await call("PATCH", { plan: ["Dia", "Casal", "", "Desconto", 32] })).code,
+    400,
+  );
   const config = {
     theme: "dark",
     accent: "#333333",
@@ -151,4 +185,38 @@ test("Atualizar ou remover um limite preserva o outro perfil", () => {
   ];
   assert.equal(planList(rows)[0].value, 150);
   assert.equal(planList([...rows, [...p.slice(0, 4), 0]])[0].owner, "Hillary");
+});
+import {
+  parseBill,
+  today,
+  portion,
+  scheduled,
+  effective,
+} from "./public/bill.js";
+test("Rateio em centavos, desconto e data local", () => {
+  const bill = {
+    Tipo: "Despesa",
+    Ambito: "Casa",
+    Responsavel: "Hillary",
+    Rateio: "50/50",
+    Valor: 142.87,
+    Desconto: "2027-01-10",
+  };
+  assert.equal(portion(bill, "Denis"), 71.44);
+  assert.equal(portion(bill, "Hillary"), 71.43);
+  assert.equal(portion({ ...bill, Rateio: "Individual" }, "Denis"), 0);
+  assert.equal(portion({ ...bill, Rateio: "Individual" }, "Hillary"), 142.87);
+  assert.equal(effective(bill, "2027-01-09"), "Pendente");
+  assert.equal(effective(bill, "2027-01-10"), "Realizado");
+  assert.equal(today(new Date("2027-01-10T02:59Z")), "2027-01-09");
+  assert.equal(scheduled("2028-02", 31), "2028-02-29");
+});
+test("Leitura de contas", () => {
+  assert.deepEqual(
+    parseBill(
+      "CAGECE Água emissão 01/12/2026 vencimento 10/01/2027 Total a pagar R$ 1.234,56",
+    ),
+    { category: "Água", date: "2027-01-10", amount: 1234.56 },
+  );
+  assert.equal(parseBill("Vencimento 31/02/2026").date, "");
 });

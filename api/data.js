@@ -23,6 +23,8 @@ const cols = [
   "PagamentoFatura",
   "Pet",
   "Cofrinho",
+  "Rateio",
+  "Desconto",
 ];
 const cats = {
   Despesa: [
@@ -146,13 +148,17 @@ function entry(r, i) {
     o.Vencimento = new Date(Date.UTC(1899, 11, 30) + o.Vencimento * 86400000)
       .toISOString()
       .slice(0, 10);
+  if (typeof o.Desconto === "number")
+    o.Desconto = new Date(Date.UTC(1899, 11, 30) + o.Desconto * 86400000)
+      .toISOString()
+      .slice(0, 10);
   return { ...o, row: i + 2, version: version(r) };
 }
 async function rows() {
   const v =
     (
       await google(
-        range("Lancamentos!A1:Q5001") + "?valueRenderOption=UNFORMATTED_VALUE",
+        range("Lancamentos!A1:S5001") + "?valueRenderOption=UNFORMATTED_VALUE",
       )
     ).values || [];
   if (cols.some((c, i) => v[0]?.[i] !== c))
@@ -216,6 +222,20 @@ function validate(d) {
   x.Cofrinho = x.Tipo === "Investimento" ? String(d.Cofrinho || "").trim() : "";
   if (!["", "Ice", "Marley", "Ambos"].includes(x.Pet) || x.Cofrinho.length > 60)
     throw err("Revise pet e cofrinho.");
+  const house = x.Tipo === "Despesa" && x.Ambito === "Casa";
+  x.Rateio =
+    house && d.Rateio === "50/50" ? "50/50" : house ? "Individual" : "";
+  x.Desconto = "";
+  if (d.Desconto) {
+    if (
+      !house ||
+      x.Forma === "Crédito" ||
+      String(d.Desconto).slice(0, 7) !== x.Mes
+    )
+      throw err("Confira a data de desconto e o mês.");
+    x.Desconto = serial(d.Desconto);
+    x.Status = "Pendente";
+  }
   return x;
 }
 async function mutate(method, d) {
@@ -274,7 +294,7 @@ async function mutate(method, d) {
   if (matches.length !== 1 || version(matches[0].r) !== d.version)
     throw err("O lançamento mudou. Atualize antes de tentar novamente.", 409);
   const { r, i } = matches[0],
-    target = range("Lancamentos!A" + (i + 2) + ":Q" + (i + 2));
+    target = range("Lancamentos!A" + (i + 2) + ":S" + (i + 2));
   if (method === "DELETE") {
     await google(target + ":clear", "POST", {});
     return;
@@ -353,14 +373,21 @@ async function configure(d) {
   if (d.plan) {
     const [kind, owner, period, name, value] = d.plan;
     const valid =
-      kind === "Orçamento"
-        ? ["Casa", "Casal", "Denis", "Hillary"].includes(owner) &&
-          /^\d{4}-(0[1-9]|1[0-2])$/.test(period) &&
-          cats.Despesa.includes(name)
-        : period === "" &&
-          (kind === "Limite"
-            ? ["Denis", "Hillary"].includes(owner)
-            : kind === "Cofrinho" && owner === "Casal");
+      kind === "Dia"
+        ? owner === "Casal" &&
+          period === "" &&
+          name === "Desconto" &&
+          Number.isInteger(value) &&
+          value >= 1 &&
+          value <= 31
+        : kind === "Orçamento"
+          ? ["Casa", "Casal", "Denis", "Hillary"].includes(owner) &&
+            /^\d{4}-(0[1-9]|1[0-2])$/.test(period) &&
+            cats.Despesa.includes(name)
+          : period === "" &&
+            (kind === "Limite"
+              ? ["Denis", "Hillary"].includes(owner)
+              : kind === "Cofrinho" && owner === "Casal");
     if (
       !valid ||
       typeof name !== "string" ||

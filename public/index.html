@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="referrer" content="no-referrer" />
     <title>Casa • Finanças</title>
-    <link rel="stylesheet" href="/style.css?v=2.1" />
+    <link rel="stylesheet" href="/style.css?v=2.2" />
   </head>
   <body>
     <div class="shell">
@@ -65,17 +65,22 @@
           Experimentar demonstração (sem dados reais)
         </button>
         <section id="overview" class="view">
-          <div class="hero-grid">
+          <article id="house-cost" class="card" hidden></article>
+          <div id="cash-summary" class="hero-grid">
             <article class="card">
               <small>◉ SALDO DO MÊS</small>
               <h2 class="big" id="balance">—</h2>
-              <p>Recebimentos menos despesas pagas, faturas pagas e aportes</p>
+              <p>
+                Recebimentos menos despesas, descontos agendados já aplicados,
+                faturas pagas e aportes
+              </p>
               <div class="split">
                 <div>
                   <small>Recebimentos</small><strong id="income">—</strong>
                 </div>
                 <div>
-                  <small>Despesas pagas</small><strong id="expenses">—</strong>
+                  <small>Despesas descontadas</small
+                  ><strong id="expenses">—</strong>
                 </div>
               </div>
             </article>
@@ -160,9 +165,36 @@
           <article class="card">
             <h2>Contas da casa</h2>
             <p>
-              Valores do mês selecionado para o perfil ativo. Salve cada conta
-              uma vez. Para alterar o valor, edite a conta existente.
+              Escolha o dia padrão das novas contas. O desconto entra no
+              controle financeiro nessa data, sem movimentar o banco. O
+              vencimento continua no calendário.
             </p>
+            <form id="day-form" class="plan-form">
+              <label
+                >Dia do desconto
+                <input
+                  type="number"
+                  min="1"
+                  max="31"
+                  required
+                  id="day" /></label
+              ><button>Salvar dia</button>
+            </form>
+            <div class="bill-upload">
+              <strong>Importar cobrança</strong>
+              <p>
+                Foto ou PDF de uma conta por vez. Leitura local das primeiras
+                três páginas. Confira o valor e as datas antes de salvar.
+              </p>
+              <input
+                id="document"
+                type="file"
+                accept="image/*,application/pdf"
+                aria-label="Foto ou PDF da conta"
+              />
+              <p id="reading" role="status"></p>
+              <button id="manual-bill">＋ Digitar conta</button>
+            </div>
             <div id="utilities"></div>
             <h2>Produtos e itens para casa</h2>
             <p>Compras avulsas entram como despesas variáveis.</p>
@@ -194,11 +226,11 @@
             <div id="budgets"></div>
           </article>
           <article class="card">
-            <h2>Divisão proporcional da casa</h2>
+            <h2>Divisão da casa</h2>
             <p>
-              Considera o casal inteiro, mesmo com filtros. A divisão usa
-              receitas realizadas e despesas da casa pagas no mês, incluindo
-              faturas pagas. É uma simulação e não movimenta o saldo.
+              Conta compartilhada entra metade para cada perfil. A individual
+              fica com o responsável. Valores pelo mês da compra, inclusive
+              crédito.
             </p>
             <div id="division"></div>
           </article>
@@ -312,7 +344,22 @@
               <option>Fixa</option>
               <option>Não se aplica</option>
             </select></label
-          ><label id="status-label"
+          ><label id="split-label" hidden
+            >Divisão<select name="Rateio">
+              <option value="50/50">50/50 · Denis e Hillary</option>
+              <option>Individual</option>
+            </select></label
+          >
+          <label id="person-label" hidden
+            >Responsável<select name="Pessoa">
+              <option>Denis</option>
+              <option>Hillary</option>
+            </select></label
+          >
+          <label id="schedule-label" hidden
+            >Descontar do saldo em<input type="date" name="Desconto" /></label
+          ><small class="full" id="portions"></small>
+          <label id="status-label"
             >Status<select name="Status">
               <option>Realizado</option>
               <option>Pendente</option>
@@ -394,7 +441,7 @@
       <button id="reset-theme">Restaurar padrão</button
       ><button class="primary" data-close="prefs">Concluir</button>
     </dialog>
-    <script type="module" src="/app.js?v=2.1"></script>
+    <script type="module" src="/app.js?v=2.2"></script>
     <datalist id="known-cards"></datalist>
   </body>
 </html>
